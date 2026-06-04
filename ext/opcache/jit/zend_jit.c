@@ -3138,7 +3138,15 @@ static ZEND_OPCODE_HANDLER_RET ZEND_OPCODE_HANDLER_FUNC_CCONV zend_runtime_jit(Z
 	return; // ZEND_VM_CONTINUE
 #else
 	opline = orig_opline;
+# if ZEND_VM_KIND == ZEND_VM_KIND_TAILCALL
+	/* This function uses setjmp() via zend_try(), so a guaranteed tail call
+	 * (ZEND_MUSTTAIL, as used by ZEND_OPCODE_RETURN() in the tail-call VM) is
+	 * not allowed here and is rejected by GCC 16. As this is a cold one-shot
+	 * JIT trigger rather than a hot VM handler, a plain call is fine. */
+	return ((zend_vm_opcode_handler_t)opline->handler)(ZEND_OPCODE_HANDLER_ARGS_PASSTHRU);
+# else
 	ZEND_OPCODE_RETURN();
+# endif
 #endif
 }
 

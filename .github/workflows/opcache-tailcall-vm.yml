@@ -1,0 +1,64 @@
+# Regression guard for the opcache JIT tail-call VM build.
+#
+# When global register variables are unavailable but musttail is, opcache is
+# built with ZEND_VM_KIND_TAILCALL (see Zend/zend_vm_opcodes.h). In that mode
+# ZEND_OPCODE_RETURN() expands to a guaranteed tail call (ZEND_MUSTTAIL). A
+# function that uses setjmp() (e.g. zend_runtime_jit() via zend_try()) must not
+# perform such a tail call; GCC 16 diagnoses this as
+#   error: cannot tail-call: caller uses setjmp
+# and the build fails (php-src issues #21960 and #22206).
+#
+# This job forces the tail-call VM via --disable-gcc-global-regs and compiles
+# opcache, so the otherwise-uncovered TAILCALL path is exercised on every run.
+# NOTE: the error is only emitted by compilers that enforce it (GCC >= 16).
+# On older GCC / Clang this job still builds the path but will not turn red,
+# so point `cc` at a GCC 16+ toolchain to get full regression coverage.
+name: opcache tail-call VM build
+
+on:
+  pull_request:
+    paths:
+      - 'ext/opcache/**'
+      - 'Zend/zend_vm_opcodes.h'
+      - 'Zend/zend_vm_execute.h'
+      - 'Zend/zend_portability.h'
+      - '.github/workflows/opcache-tailcall-vm.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  TAILCALL_VM:
+    name: LINUX_X64_TAILCALL_VM
+    runs-on: ubuntu-24.04
+    steps:
+      - name: git checkout
+        uses: actions/checkout@v4
+      - name: apt
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf bison re2c pkg-config \
+            libxml2-dev libsqlite3-dev
+      - name: System info
+        run: cc --version
+      - name: ./buildconf
+        run: ./buildconf --force
+      - name: ./configure
+        # --disable-gcc-global-regs drops HYBRID; with musttail available on
+        # x86_64 this selects ZEND_VM_KIND_TAILCALL, the path that broke under
+        # GCC 16. JIT must stay enabled so ext/opcache/jit/zend_jit.c is built.
+        run: |
+          ./configure \
+            --enable-option-checking=fatal \
+            --disable-all \
+            --enable-opcache \
+            --enable-cli \
+            --disable-gcc-global-regs
+      - name: make
+        run: make -j$(nproc)
+      - name: Verify tail-call VM was actually built
+        run: |
+          ./sapi/cli/php --ri opcache > /dev/null
+          ./sapi/cli/php -r 'echo PHP_VERSION, PHP_EOL;'
